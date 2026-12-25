@@ -19,6 +19,13 @@ local defaults = {
 
 local HTTP_STATUS_MARKER = "__ROOKIE_HTTP_STATUS__:"
 
+local default_short_labels = {
+    agy = "ag",
+    opencode = "oc",
+    codebuddy = "cb",
+}
+local claude_detected_short_label = "cl"
+
 local config = vim.deepcopy(defaults)
 local cache = {}
 local in_flight = {}
@@ -140,6 +147,8 @@ local function base_result(provider_id, overrides)
         source = cfg.source or provider_id,
         status = "error",
         summary = nil,
+        statusline_summary = nil,
+        short_label = nil,
         message = nil,
         items = {},
         dashboard_url = cfg.dashboard_url,
@@ -154,6 +163,30 @@ local function base_result(provider_id, overrides)
         end
     end
     return result
+end
+
+local function min_number(a, b)
+    if a == nil then
+        return b
+    end
+    if b == nil then
+        return a
+    end
+    return math.min(a, b)
+end
+
+local function format_window_summary(pct_5h, pct_w)
+    local parts = {}
+    if type(pct_5h) == "number" then
+        table.insert(parts, string.format("5h:%d%%", pct_5h))
+    end
+    if type(pct_w) == "number" then
+        table.insert(parts, string.format("w:%d%%", pct_w))
+    end
+    if #parts == 0 then
+        return nil
+    end
+    return table.concat(parts, "/")
 end
 
 local function min_remaining_summary(items)
@@ -421,6 +454,7 @@ function M._parse_agy(stdout)
     end
 
     local items = {}
+    local min_5h, min_w = nil, nil
     local groups = decoded.command and decoded.command.data and decoded.command.data.groups
     if type(groups) == "table" and #groups > 0 then
         for _, group in ipairs(groups) do
@@ -444,6 +478,12 @@ function M._parse_agy(stdout)
                             detail = non_empty(bucket.description),
                         }
                         if pct ~= nil then
+                            local rank = agy_bucket_rank(bucket)
+                            if rank == 1 then
+                                min_5h = min_number(min_5h, pct)
+                            elseif rank == 2 then
+                                min_w = min_number(min_w, pct)
+                            end
                             table.insert(items, item)
                         end
                     end
@@ -454,11 +494,20 @@ function M._parse_agy(stdout)
         for line in decoded.response:gmatch("[^\r\n]+") do
             local parts = vim.split(line, "\t", { plain = true })
             if #parts >= 3 then
+                local label = non_empty(parts[2]) or "Limit"
                 local pct_str = parts[3]:match("(%d+%.?%d*)%%")
                 local pct = pct_str and clamp_pct(tonumber(pct_str)) or nil
+                if pct ~= nil then
+                    local lower = label:lower()
+                    if lower:find("five hour", 1, true) or lower:find("5h", 1, true) then
+                        min_5h = min_number(min_5h, pct)
+                    elseif lower:find("weekly", 1, true) then
+                        min_w = min_number(min_w, pct)
+                    end
+                end
                 table.insert(items, {
                     group = non_empty(parts[1]),
-                    label = non_empty(parts[2]) or "Limit",
+                    label = label,
                     remaining_pct = pct,
                     reset_at = non_empty(parts[4]),
                 })
@@ -476,10 +525,12 @@ function M._parse_agy(stdout)
         })
     end
 
+    local summary = min_remaining_summary(items)
     return base_result("agy", {
         source = "Antigravity",
         status = "ok",
-        summary = min_remaining_summary(items),
+        summary = summary,
+        statusline_summary = format_window_summary(min_5h, min_w) or summary,
         items = items,
         terminal_cmd = cfg.terminal_cmd or "/usage",
     })
@@ -506,11 +557,17 @@ function M._parse_opencode_go(body)
         { key = "monthly", label = "Monthly" },
     }
     local items = {}
+    local pct_5h, pct_w = nil, nil
     for _, win in ipairs(windows) do
         local entry = decoded.usage[win.key]
         if type(entry) == "table" and type(entry.percent) == "number" then
             -- OpenCode Go returns USED percentage; convert to REMAINING percentage.
             local remaining = clamp_pct(100 - entry.percent)
+            if win.key == "rolling" then
+                pct_5h = remaining
+            elseif win.key == "weekly" then
+                pct_w = remaining
+            end
             table.insert(items, {
                 label = win.label,
                 remaining_pct = remaining,
@@ -530,10 +587,12 @@ function M._parse_opencode_go(body)
         })
     end
 
+    local summary = min_remaining_summary(items)
     return base_result("opencode", {
         source = "OpenCode Go",
         status = "ok",
-        summary = min_remaining_summary(items),
+        summary = summary,
+        statusline_summary = format_window_summary(pct_5h, pct_w) or summary,
         items = items,
         dashboard_url = cfg.dashboard_url or "https://opencode.ai/console",
     })
@@ -664,7 +723,9 @@ function M._parse_deepseek_balance(body, model)
     return base_result("claude", {
         source = source,
         status = "ok",
+        short_label = "ds",
         summary = summary,
+        statusline_summary = summary,
         message = msg,
         items = items,
         dashboard_url = dashboard_url,
@@ -699,11 +760,17 @@ function M._parse_claude_oauth_usage(body)
     }
     local items = {}
     local summary_items = {}
+    local pct_5h, pct_w = nil, nil
     for _, field in ipairs(fields) do
         local entry = decoded[field.key]
         if type(entry) == "table" and type(entry.utilization) == "number" then
             -- Anthropic utilization is USED percentage (0..100); convert to REMAINING.
             local remaining = clamp_pct(100 - entry.utilization)
+            if field.key == "five_hour" then
+                pct_5h = remaining
+            elseif field.key == "seven_day" then
+                pct_w = remaining
+            end
             local item = {
                 label = field.label,
                 remaining_pct = remaining,
@@ -753,7 +820,9 @@ function M._parse_claude_oauth_usage(body)
     return base_result("claude", {
         source = "Claude OAuth",
         status = "ok",
+        short_label = "cl",
         summary = summary,
+        statusline_summary = format_window_summary(pct_5h, pct_w) or summary,
         items = items,
         dashboard_url = dashboard_url,
         terminal_cmd = terminal_cmd,
@@ -927,6 +996,23 @@ local function claude_config_dir()
     return non_empty(vim.env.CLAUDE_CONFIG_DIR) or (home_dir() .. "/.claude")
 end
 
+local function detect_claude_base_url()
+    local cfg = provider_config("claude")
+    local env_base = non_empty(cfg.base_url) or non_empty(vim.env.ANTHROPIC_BASE_URL)
+    if env_base then
+        return env_base
+    end
+    local settings = read_json_file(vim.fs.normalize(claude_config_dir() .. "/settings.json")) or {}
+    local settings_env = type(settings.env) == "table" and settings.env or {}
+    return non_empty(settings_env.ANTHROPIC_BASE_URL)
+end
+
+local function refresh_claude_short_label(base_url)
+    local url = base_url ~= nil and base_url or detect_claude_base_url()
+    claude_detected_short_label = (url and url:lower():find("deepseek.com", 1, true)) and "ds"
+        or "cl"
+end
+
 local function read_claude_oauth_file(dir)
     local creds = read_json_file(vim.fs.normalize(dir .. "/.credentials.json"))
     if creds and type(creds.claudeAiOauth) == "table" then
@@ -966,6 +1052,7 @@ local function fetch_claude(done)
     local base_url = non_empty(cfg.base_url)
         or non_empty(vim.env.ANTHROPIC_BASE_URL)
         or non_empty(settings_env.ANTHROPIC_BASE_URL)
+    refresh_claude_short_label(base_url or "")
     local auth_token = resolve_secret_value(cfg.api_key)
         or non_empty(vim.env.ANTHROPIC_AUTH_TOKEN)
         or non_empty(vim.env.ANTHROPIC_API_KEY)
@@ -1543,16 +1630,42 @@ function M.get_statusline_mode()
     return "all"
 end
 
+local function cached_statusline_value(cached)
+    if not cached or (cached.status ~= "ok" and cached.status ~= "partial") then
+        return nil
+    end
+    return non_empty(cached.statusline_summary) or non_empty(cached.summary)
+end
+
 function M.get_statusline_label(provider_id)
     local id = type(provider_id) == "string" and trim(provider_id):lower() or ""
     if id == "" then
         return ""
     end
     local cfg = provider_config(id)
+    local cached = cache[id]
+    local builtin_short = id == "claude" and claude_detected_short_label or default_short_labels[id]
     return non_empty(cfg.short_label)
         or non_empty(config.statusline_labels and config.statusline_labels[id])
+        or non_empty(cached and cached.short_label)
+        or builtin_short
         or non_empty(cfg.label)
         or id
+end
+
+function M.is_statusline_loading(cli_name)
+    if not config.statusline_show_loading or type(cli_name) ~= "string" then
+        return false
+    end
+    local id = trim(cli_name):lower()
+    if id == "" then
+        return false
+    end
+    local cached = cache[id]
+    if cached_statusline_value(cached) ~= nil then
+        return false
+    end
+    return (cached and cached.status == "loading") or in_flight[id] ~= nil
 end
 
 function M.stop_background_refresh()
@@ -1625,18 +1738,15 @@ function M.format_quota_statusline(opts)
     for _, entry in ipairs(M.get_entries({ cached = true })) do
         if not exclude or entry.provider ~= exclude then
             local cached = cache[entry.provider]
-            local summary = cached
-                    and (cached.status == "ok" or cached.status == "partial")
-                    and non_empty(cached.summary)
-                or nil
+            local summary = cached_statusline_value(cached)
             if summary then
-                table.insert(parts, M.get_statusline_label(entry.provider) .. ":" .. summary)
+                table.insert(parts, M.get_statusline_label(entry.provider) .. "=" .. summary)
                 any_ready = true
             elseif
                 config.statusline_show_loading
                 and ((cached and cached.status == "loading") or in_flight[entry.provider])
             then
-                table.insert(parts, M.get_statusline_label(entry.provider) .. ":..")
+                table.insert(parts, M.get_statusline_label(entry.provider) .. "=..")
                 any_loading = true
             end
         end
@@ -1677,10 +1787,7 @@ function M.get_statusline_summary(cli_name)
         end
     end
 
-    if cached and (cached.status == "ok" or cached.status == "partial") then
-        return non_empty(cached.summary)
-    end
-    return nil
+    return cached_statusline_value(cached)
 end
 
 function M.clear_cache()
@@ -1750,6 +1857,7 @@ function M.setup(opts)
         config.providers = normalized
     end
     cache = {}
+    refresh_claude_short_label()
     M.start_background_refresh()
 end
 

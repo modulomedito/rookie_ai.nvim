@@ -106,7 +106,7 @@ require("rookie_ai").setup({
         statusline = "all", -- "all" | true (persistent), "active" (current slot only), or false
         statusline_auto_fetch = true,
         statusline_show_loading = true,
-        statusline_labels = {}, -- e.g. { opencode = "oc", claude = "cl" }
+        statusline_labels = {}, -- override defaults: agy="ag", opencode="oc", codebuddy="cb", claude="ds"/"cl"
         refresh_interval = 300, -- seconds for background refresh (0 or false to disable repeat)
         cache_ttl = 300,
         error_ttl = 30,
@@ -147,11 +147,13 @@ require("rookie_ai").setup({
 ```lua
 -- Persistent statusline component (automatically escapes `%` as `%%` for 'statusline'):
 require("rookie_ai").statusline()
--- No active terminal: " RK-AI[agy:58%% opencode:84%% claude:¥146.30]" (or " RK-AI[...]" while loading)
--- Active terminal #1: " RK-AI:1(agy 58%%) [opencode:84%% claude:¥146.30]"
--- Active terminal #3: " RK-AI:3(codebuddy) [agy:58%% opencode:84%% claude:¥146.30]"
+-- No active terminal: " RkAi[ag=5h:58%%/w:65%% oc=5h:95%%/w:84%% ds=¥146.30]" (or " RkAi[...]" while loading)
+-- Active terminal #1: " RkAi:1(ag=5h:58%%/w:65%%) [oc=5h:95%%/w:84%% ds=¥146.30]"
+-- Active terminal #3: " RkAi:3(cb) [ag=5h:58%%/w:65%% oc=5h:95%%/w:84%% ds=¥146.30]"
+-- Active terminal #4 (DeepSeek): " RkAi:4(ds=¥146.30) [ag=5h:58%%/w:65%% oc=5h:95%%/w:84%%]"
+-- Active terminal #4 (Anthropic OAuth): " RkAi:4(cl=5h:88%%/w:55%%) [ag=5h:58%%/w:65%% oc=5h:95%%/w:84%%]"
 
 -- Standalone quota-only component:
-require("rookie_ai").quota_statusline() -- e.g. "agy:58%% opencode:84%% claude:¥146.30"
+require("rookie_ai").quota_statusline() -- e.g. "ag=5h:58%%/w:65%% oc=5h:95%%/w:84%% ds=¥146.30"
 require("rookie_ai").quota_statusline({ escape = false }) -- raw text without `%%` escaping
 ```
