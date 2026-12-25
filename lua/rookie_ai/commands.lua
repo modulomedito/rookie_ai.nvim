@@ -15,13 +15,17 @@ local function resolve_label(arg)
     return nil
 end
 
-local function open_term_on_right(bufnr)
-    vim.cmd("botright vs")
+local function open_term_in_current_win(bufnr)
     if bufnr then
         vim.api.nvim_win_set_buf(0, bufnr)
     else
         vim.cmd("term")
     end
+end
+
+local function open_term_on_right(bufnr)
+    vim.cmd("botright vs")
+    open_term_in_current_win(bufnr)
 end
 
 --- Focus the terminal window for a given bufnr, opening a split if needed,
@@ -153,11 +157,11 @@ function M.toggle_term(opts)
         end
 
         if not win_found then
-            open_term_on_right(bufnr)
+            open_term_in_current_win(bufnr)
         end
     else
         -- Create a new terminal
-        open_term_on_right()
+        open_term_in_current_win()
         terminals[label] = vim.api.nvim_get_current_buf()
     end
 
