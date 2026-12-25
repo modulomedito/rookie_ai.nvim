@@ -1,9 +1,12 @@
 local M = {}
 
+local state = require("rookie_ai.state")
+
 local terminals = {}
 local current_label = nil
 
 local label_by_index = { "a", "b", "c", "d" }
+local plugin_root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h:h")
 
 local function resolve_label(arg)
     if not arg or arg == "" then
@@ -15,11 +18,66 @@ local function resolve_label(arg)
     return nil
 end
 
-local function open_term_in_current_win(bufnr)
+local function build_term_launch(label, cli)
+    local shell_name = vim.fn.fnamemodify(vim.o.shell, ":t"):lower()
+    local is_ps = shell_name == "pwsh"
+        or shell_name == "pwsh.exe"
+        or shell_name == "powershell"
+        or shell_name == "powershell.exe"
+    local is_unix = vim.fn.has("win32") == 0 and vim.fn.has("win64") == 0
+
+    local env = {
+        ROOKIE_AI_SLOT = label or "",
+        ROOKIE_AI_CLI = cli or "",
+        ROOKIE_AI_KNOWN_CLIS = table.concat(state.get_known_clis(), ","),
+        ROOKIE_AI_STATE_FILE = state.get_state_file(),
+    }
+
+    if is_ps then
+        local ps1 = vim.fs.normalize(plugin_root .. "/scripts/bootstrap.ps1")
+        if vim.fn.filereadable(ps1) == 1 then
+            return {
+                vim.o.shell,
+                "-NoLogo",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-NoExit",
+                "-File",
+                ps1,
+            }, env
+        end
+    elseif is_unix and (shell_name == "bash" or shell_name == "zsh") then
+        local sh = vim.fs.normalize(plugin_root .. "/scripts/bootstrap.sh")
+        if vim.fn.filereadable(sh) == 1 then
+            return { "sh", sh }, env
+        end
+    end
+
+    return nil, nil
+end
+
+local function open_term_in_current_win(bufnr, label)
     if bufnr then
         vim.api.nvim_win_set_buf(0, bufnr)
-    else
-        vim.cmd("term")
+        return
+    end
+
+    local cli = label and state.get_slot_cli(label) or ""
+    local cmd, env = build_term_launch(label, cli)
+    if cmd then
+        vim.cmd("enew")
+        local chan = vim.fn.jobstart(cmd, { term = true, env = env })
+        if chan and chan > 0 then
+            return
+        end
+    end
+
+    vim.cmd("term")
+    if cli ~= "" then
+        local chan = vim.bo.channel
+        if chan and chan ~= 0 then
+            vim.api.nvim_chan_send(chan, cli .. "\r")
+        end
     end
 end
 
@@ -56,6 +114,12 @@ end
 local function validate_terminal(label)
     local bufnr = terminals[label]
     if not bufnr or not vim.api.nvim_buf_is_valid(bufnr) then
+        terminals[label] = nil
+        return nil
+    end
+    local chan = vim.bo[bufnr].channel
+    if not chan or chan == 0 or vim.fn.jobwait({ chan }, 0)[1] ~= -1 then
+        terminals[label] = nil
         return nil
     end
     return bufnr
@@ -134,6 +198,50 @@ function M.get_current_index()
     return current_label:byte() - string.byte("a") + 1
 end
 
+function M.get_current_cli()
+    if not current_label or not validate_terminal(current_label) then
+        return nil
+    end
+    return state.get_display_cli(state.get_slot_cli_cached(current_label))
+end
+
+function M.set_cli(opts)
+    local parts = opts.fargs or {}
+    if #parts < 2 then
+        vim.notify("Usage: :RkAiSetCli <1-4|a-d> <cli...|default>", vim.log.levels.WARN)
+        return
+    end
+
+    local label = state.normalize_slot(parts[1])
+    if not label then
+        vim.notify("Rookie AI: Slot must be one of 1-4 or a-d", vim.log.levels.WARN)
+        return
+    end
+
+    local cli = table.concat(parts, " ", 2)
+    local lower = cli:lower()
+    if lower == "default" or lower == "clear" or lower == "reset" then
+        cli = ""
+    end
+
+    local ok, err = state.set_slot_cli(label, cli)
+    if not ok then
+        vim.notify("Rookie AI: " .. (err or "failed to save CLI"), vim.log.levels.ERROR)
+        return
+    end
+
+    local effective = state.get_slot_cli_cached(label)
+    local index = label:byte() - string.byte("a") + 1
+    if effective ~= "" then
+        vim.notify(
+            string.format("Rookie AI: Slot %d set to '%s'", index, effective),
+            vim.log.levels.INFO
+        )
+    else
+        vim.notify(string.format("Rookie AI: Slot %d cleared", index), vim.log.levels.INFO)
+    end
+end
+
 function M.toggle_term(opts)
     local label = opts.args
     if not label or label == "" or not label:match("^[abcd]$") then
@@ -161,7 +269,7 @@ function M.toggle_term(opts)
         end
     else
         -- Create a new terminal
-        open_term_in_current_win()
+        open_term_in_current_win(nil, label)
         terminals[label] = vim.api.nvim_get_current_buf()
     end
 
@@ -270,6 +378,13 @@ function M.setup()
         range = true,
         nargs = "?",
         desc = "Add selected lines to AI terminal 1-4 (defaults to last toggled)",
+    })
+
+    vim.api.nvim_create_user_command("RkAiSetCli", function(opts)
+        M.set_cli(opts)
+    end, {
+        nargs = "+",
+        desc = "Set remembered CLI for AI terminal slot 1-4 (or 'default' to reset)",
     })
 end
 
