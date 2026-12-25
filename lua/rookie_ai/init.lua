@@ -1,26 +1,73 @@
 local M = {}
 
 function M.setup(opts)
-    -- Initialize state persistence, commands, and keymaps
+    -- Initialize state persistence, quota tracker, commands, and keymaps
     require("rookie_ai.state").setup(opts)
+    require("rookie_ai.quota").setup(opts and opts.quota)
     require("rookie_ai.commands").setup()
     require("rookie_ai.keymaps").setup()
 end
 
---- Statusline component: returns the current AI terminal number (1-4) and CLI,
---- or an empty string when no terminal is active.
+function M.show_quota(opts)
+    return require("rookie_ai.quota_ui").open(opts)
+end
+
+function M.refresh_quota(opts, cb)
+    return require("rookie_ai.quota").refresh_all(opts, cb)
+end
+
+local function escape_statusline(s)
+    return (s:gsub("%%", "%%%%"))
+end
+
+function M.quota_statusline(opts)
+    return require("rookie_ai.quota").format_quota_statusline(opts)
+end
+
+--- Statusline component: persistently displays cached subscription quotas
+--- alongside the active AI terminal slot (1-4) and CLI when open.
+--- Escapes `%` as `%%` so Neovim evaluates the statusline safely.
 ---@return string
 function M.statusline()
     local commands = require("rookie_ai.commands")
+    local quota = require("rookie_ai.quota")
+    local mode = quota.get_statusline_mode()
     local index = commands.get_current_index()
     if not index then
+        if mode == "all" then
+            local q = quota.format_quota_statusline({ escape = true })
+            if q ~= "" then
+                return " RK-AI[" .. q .. "]"
+            end
+        end
         return ""
     end
+
     local cli = commands.get_current_cli()
+    local active_str
     if cli and cli ~= "" then
-        return string.format(" RK-AI:%d(%s)", index, cli)
+        if mode ~= false then
+            local summary = quota.get_statusline_summary(cli)
+            if summary and summary ~= "" then
+                active_str = string.format(" RK-AI:%d(%s %s)", index, cli, escape_statusline(summary))
+            else
+                active_str = string.format(" RK-AI:%d(%s)", index, cli)
+            end
+        else
+            active_str = string.format(" RK-AI:%d(%s)", index, cli)
+        end
+    else
+        active_str = string.format(" RK-AI:%d", index)
     end
-    return string.format(" RK-AI:%d", index)
+
+    if mode == "all" then
+        local others = quota.format_quota_statusline({ exclude_cli = cli, escape = true })
+        if others ~= "" then
+            return active_str .. " [" .. others .. "]"
+        end
+    end
+
+    return active_str
 end
 
 return M

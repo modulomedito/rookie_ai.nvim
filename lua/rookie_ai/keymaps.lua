@@ -30,6 +30,16 @@ function M.setup()
         "<cmd>RkAiAddFile<CR>",
         { desc = "Add file path to AI terminal" }
     )
+
+    local quota_cfg = require("rookie_ai.quota").get_config()
+    if quota_cfg.enabled and quota_cfg.keymap and quota_cfg.keymap ~= "" then
+        vim.keymap.set(
+            "n",
+            quota_cfg.keymap,
+            "<cmd>RkAiQuota<CR>",
+            { desc = "Show AI subscription remaining quota" }
+        )
+    end
 end
 
 return M

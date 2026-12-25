@@ -179,6 +179,23 @@ function M.get_slot_cli(label, opts)
     return M.get_slot_cli_cached(label)
 end
 
+function M.get_slot_entries(opts)
+    if not (opts and opts.cached) then
+        M.reload()
+    end
+    local entries = {}
+    for index, label in ipairs(label_by_index) do
+        local raw_cli = M.get_slot_cli_cached(label)
+        table.insert(entries, {
+            index = index,
+            label = label,
+            raw_cli = raw_cli,
+            cli = M.get_display_cli(raw_cli),
+        })
+    end
+    return entries
+end
+
 local function write_state_file(slots)
     local file = M.get_state_file()
     local dir = vim.fn.fnamemodify(file, ":h")

@@ -354,6 +354,64 @@ function M.add_lines(opts)
     focus_and_send(bufnr, quote)
 end
 
+function M.send_to_cli(cli_name, slots, text)
+    if type(text) ~= "string" or text == "" then
+        return false
+    end
+
+    local target_cli = type(cli_name) == "string" and cli_name:lower() or nil
+    local bufnr = nil
+
+    if type(slots) == "table" then
+        for _, idx in ipairs(slots) do
+            local label = label_by_index[idx]
+            if label then
+                bufnr = validate_terminal(label)
+                if bufnr then
+                    break
+                end
+            end
+        end
+    end
+
+    if not bufnr and target_cli and target_cli ~= "" then
+        for _, label in ipairs(label_by_index) do
+            local candidate = validate_terminal(label)
+            if candidate then
+                local slot_cli = state.get_display_cli(state.get_slot_cli_cached(label))
+                if slot_cli and slot_cli:lower() == target_cli then
+                    bufnr = candidate
+                    break
+                end
+            end
+        end
+    end
+
+    if not bufnr then
+        local name = cli_name or "AI"
+        if type(slots) == "table" and slots[1] then
+            vim.notify(
+                string.format(
+                    "Rookie AI: No open terminal for '%s'. Press <leader>t%d first.",
+                    name,
+                    slots[1]
+                ),
+                vim.log.levels.WARN
+            )
+        else
+            vim.notify(
+                string.format("Rookie AI: No open terminal for '%s'.", name),
+                vim.log.levels.WARN
+            )
+        end
+        return false
+    end
+
+    local payload = text:sub(-1) == "\r" and text or (text .. "\r")
+    focus_and_send(bufnr, payload)
+    return true
+end
+
 function M.setup()
     local labels = { "a", "b", "c", "d" }
 
@@ -385,6 +443,17 @@ function M.setup()
     end, {
         nargs = "+",
         desc = "Set remembered CLI for AI terminal slot 1-4 (or 'default' to reset)",
+    })
+
+    vim.api.nvim_create_user_command("RkAiQuota", function(opts)
+        require("rookie_ai.quota_ui").open({
+            force = opts.bang,
+            provider = opts.args ~= "" and opts.args or nil,
+        })
+    end, {
+        bang = true,
+        nargs = "?",
+        desc = "Show AI subscription remaining quota (! to force refresh)",
     })
 end
 
