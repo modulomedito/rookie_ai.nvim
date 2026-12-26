@@ -23,7 +23,7 @@ require("lazy").setup({
 | --- | --- | --- |
 | `<leader>t1`..`<leader>t4` | `n` | Open/switch AI terminal slot 1-4 in the current window (no split) |
 | `<leader>a1`..`<leader>a4` | `n`, `v` | Send current line / selection to AI terminal slot 1-4 |
-| `<leader>af` | `n` | Send current file path (or NvimTree node) to active/existing terminal |
+| `<leader><leader>a1`..`<leader><leader>a4` | `n` | Send current file path (or NvimTree node) to AI terminal slot 1-4 |
 | `<leader>aq` | `n` | Open subscription remaining quota panel (`:RkAiQuota`) |
 
 ## Default Slots & Persistence
@@ -106,7 +106,7 @@ require("rookie_ai").setup({
         statusline = "all", -- "all" | true (persistent), "active" (current slot only), or false
         statusline_auto_fetch = true,
         statusline_show_loading = true,
-        statusline_labels = {}, -- override defaults: agy="ag", opencode="oc", codebuddy="cb", claude="ds"/"cl"
+        statusline_labels = {}, -- override defaults: agy="AG", opencode="OC", codebuddy="CB", claude="DS"/"CL"
         refresh_interval = 300, -- seconds for background refresh (0 or false to disable repeat)
         cache_ttl = 300,
         error_ttl = 30,
@@ -147,13 +147,13 @@ require("rookie_ai").setup({
 ```lua
 -- Persistent statusline component (automatically escapes `%` as `%%` for 'statusline'):
 require("rookie_ai").statusline()
--- No active terminal: " RkAi[ag=5h:58%%/w:65%% oc=5h:95%%/w:84%% ds=¥146.30]" (or " RkAi[...]" while loading)
--- Active terminal #1: " RkAi:1(ag=5h:58%%/w:65%%) [oc=5h:95%%/w:84%% ds=¥146.30]"
--- Active terminal #3: " RkAi:3(cb) [ag=5h:58%%/w:65%% oc=5h:95%%/w:84%% ds=¥146.30]"
--- Active terminal #4 (DeepSeek): " RkAi:4(ds=¥146.30) [ag=5h:58%%/w:65%% oc=5h:95%%/w:84%%]"
--- Active terminal #4 (Anthropic OAuth): " RkAi:4(cl=5h:88%%/w:55%%) [ag=5h:58%%/w:65%% oc=5h:95%%/w:84%%]"
+-- No active terminal: " RKAI [AG|5H58%%|W65%%] [OC|5H95%%|W84%%] [DS|¥146.30]" (or " RKAI [...]" while loading)
+-- Active terminal #1: " RKAI-1 (AG|5H58%%|W65%%) [OC|5H95%%|W84%%] [DS|¥146.30]"
+-- Active terminal #3: " RKAI-3 (CB) [AG|5H58%%|W65%%] [OC|5H95%%|W84%%] [DS|¥146.30]"
+-- Active terminal #4 (DeepSeek): " RKAI-4 (DS|¥146.30) [AG|5H58%%|W65%%] [OC|5H95%%|W84%%]"
+-- Active terminal #4 (Anthropic OAuth): " RKAI-4 (CL|5H88%%|W55%%) [AG|5H58%%|W65%%] [OC|5H95%%|W84%%]"
 
 -- Standalone quota-only component:
-require("rookie_ai").quota_statusline() -- e.g. "ag=5h:58%%/w:65%% oc=5h:95%%/w:84%% ds=¥146.30"
+require("rookie_ai").quota_statusline() -- e.g. "[AG|5H58%%|W65%%] [OC|5H95%%|W84%%] [DS|¥146.30]"
 require("rookie_ai").quota_statusline({ escape = false }) -- raw text without `%%` escaping
 ```
