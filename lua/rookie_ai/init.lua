@@ -37,7 +37,7 @@ function M.statusline()
         if mode == "all" then
             local q = quota.format_quota_statusline({ escape = true })
             if q ~= "" then
-                return " RkAi[" .. q .. "]"
+                return " RKAI " .. q
             end
         end
         return ""
@@ -51,23 +51,23 @@ function M.statusline()
             local summary = quota.get_statusline_summary(cli)
             if summary and summary ~= "" then
                 active_str =
-                    string.format(" RkAi:%d(%s=%s)", index, cli_label, escape_statusline(summary))
+                    string.format(" RKAI-%d (%s|%s)", index, cli_label, escape_statusline(summary))
             elseif quota.is_statusline_loading(cli) then
-                active_str = string.format(" RkAi:%d(%s=..)", index, cli_label)
+                active_str = string.format(" RKAI-%d (%s|..)", index, cli_label)
             else
-                active_str = string.format(" RkAi:%d(%s)", index, cli_label)
+                active_str = string.format(" RKAI-%d (%s)", index, cli_label)
             end
         else
-            active_str = string.format(" RkAi:%d(%s)", index, cli_label)
+            active_str = string.format(" RKAI-%d (%s)", index, cli_label)
         end
     else
-        active_str = string.format(" RkAi:%d", index)
+        active_str = string.format(" RKAI-%d", index)
     end
 
     if mode == "all" then
         local others = quota.format_quota_statusline({ exclude_cli = cli, escape = true })
         if others ~= "" then
-            return active_str .. " [" .. others .. "]"
+            return active_str .. " " .. others
         end
     end
 

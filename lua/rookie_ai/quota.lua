@@ -20,11 +20,11 @@ local defaults = {
 local HTTP_STATUS_MARKER = "__ROOKIE_HTTP_STATUS__:"
 
 local default_short_labels = {
-    agy = "ag",
-    opencode = "oc",
-    codebuddy = "cb",
+    agy = "AG",
+    opencode = "OC",
+    codebuddy = "CB",
 }
-local claude_detected_short_label = "cl"
+local claude_detected_short_label = "CL"
 
 local config = vim.deepcopy(defaults)
 local cache = {}
@@ -178,15 +178,15 @@ end
 local function format_window_summary(pct_5h, pct_w)
     local parts = {}
     if type(pct_5h) == "number" then
-        table.insert(parts, string.format("5h:%d%%", pct_5h))
+        table.insert(parts, string.format("5H%d%%", pct_5h))
     end
     if type(pct_w) == "number" then
-        table.insert(parts, string.format("w:%d%%", pct_w))
+        table.insert(parts, string.format("W%d%%", pct_w))
     end
     if #parts == 0 then
         return nil
     end
-    return table.concat(parts, "/")
+    return table.concat(parts, "|")
 end
 
 local function min_remaining_summary(items)
@@ -723,7 +723,7 @@ function M._parse_deepseek_balance(body, model)
     return base_result("claude", {
         source = source,
         status = "ok",
-        short_label = "ds",
+        short_label = "DS",
         summary = summary,
         statusline_summary = summary,
         message = msg,
@@ -820,7 +820,7 @@ function M._parse_claude_oauth_usage(body)
     return base_result("claude", {
         source = "Claude OAuth",
         status = "ok",
-        short_label = "cl",
+        short_label = "CL",
         summary = summary,
         statusline_summary = format_window_summary(pct_5h, pct_w) or summary,
         items = items,
@@ -1009,8 +1009,8 @@ end
 
 local function refresh_claude_short_label(base_url)
     local url = base_url ~= nil and base_url or detect_claude_base_url()
-    claude_detected_short_label = (url and url:lower():find("deepseek.com", 1, true)) and "ds"
-        or "cl"
+    claude_detected_short_label = (url and url:lower():find("deepseek.com", 1, true)) and "DS"
+        or "CL"
 end
 
 local function read_claude_oauth_file(dir)
@@ -1645,12 +1645,12 @@ function M.get_statusline_label(provider_id)
     local cfg = provider_config(id)
     local cached = cache[id]
     local builtin_short = id == "claude" and claude_detected_short_label or default_short_labels[id]
+    local fallback_label = non_empty(cfg.label) or id
     return non_empty(cfg.short_label)
         or non_empty(config.statusline_labels and config.statusline_labels[id])
         or non_empty(cached and cached.short_label)
         or builtin_short
-        or non_empty(cfg.label)
-        or id
+        or fallback_label:upper()
 end
 
 function M.is_statusline_loading(cli_name)
@@ -1740,20 +1740,23 @@ function M.format_quota_statusline(opts)
             local cached = cache[entry.provider]
             local summary = cached_statusline_value(cached)
             if summary then
-                table.insert(parts, M.get_statusline_label(entry.provider) .. "=" .. summary)
+                table.insert(
+                    parts,
+                    string.format("[%s|%s]", M.get_statusline_label(entry.provider), summary)
+                )
                 any_ready = true
             elseif
                 config.statusline_show_loading
                 and ((cached and cached.status == "loading") or in_flight[entry.provider])
             then
-                table.insert(parts, M.get_statusline_label(entry.provider) .. "=..")
+                table.insert(parts, string.format("[%s|..]", M.get_statusline_label(entry.provider)))
                 any_loading = true
             end
         end
     end
 
     if not any_ready then
-        return any_loading and "..." or ""
+        return any_loading and "[...]" or ""
     end
 
     local out = table.concat(parts, " ")
