@@ -292,7 +292,7 @@ local function resolve_path()
     return vim.fn.expand("%:.")
 end
 
-function M.add_file()
+function M.add_file(opts)
     -- 1. Get relative path
     local rel_path = resolve_path()
     if rel_path == "" then
@@ -300,8 +300,9 @@ function M.add_file()
         return
     end
 
-    -- 2. Resolve the target terminal (labeled one, else any terminal)
-    local bufnr, err = resolve_terminal()
+    -- 2. Resolve the target terminal (explicit label, else labeled/any terminal)
+    local label = resolve_label(opts and opts.args)
+    local bufnr, err = resolve_terminal(label)
     if not bufnr then
         vim.notify(err, vim.log.levels.WARN)
         return
@@ -315,7 +316,7 @@ end
 function M.add_lines(opts)
     -- NvimTree has no line range to add; reference the file under the cursor
     if vim.bo.filetype == "NvimTree" then
-        return M.add_file()
+        return M.add_file(opts)
     end
 
     -- 1. Save current buffer if modified
@@ -426,9 +427,12 @@ function M.setup()
         )
     end
 
-    vim.api.nvim_create_user_command("RkAiAddFile", function()
-        M.add_file()
-    end, { desc = "Add current file relative path to AI terminal" })
+    vim.api.nvim_create_user_command("RkAiAddFile", function(opts)
+        M.add_file(opts)
+    end, {
+        nargs = "?",
+        desc = "Add current file relative path to AI terminal 1-4 (defaults to last toggled)",
+    })
 
     vim.api.nvim_create_user_command("RkAiAddLines", function(opts)
         M.add_lines(opts)

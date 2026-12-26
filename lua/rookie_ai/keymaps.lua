@@ -22,14 +22,14 @@ function M.setup()
             ":RkAiAddLines " .. label .. "<CR>",
             { desc = "Add line(s) to Rookie AI Terminal '" .. label .. "'" }
         )
-    end
 
-    vim.keymap.set(
-        "n",
-        "<leader>af",
-        "<cmd>RkAiAddFile<CR>",
-        { desc = "Add file path to AI terminal" }
-    )
+        vim.keymap.set(
+            "n",
+            "<leader><leader>a" .. label,
+            "<cmd>RkAiAddFile " .. label .. "<CR>",
+            { desc = "Add file path to Rookie AI Terminal '" .. label .. "'" }
+        )
+    end
 
     local quota_cfg = require("rookie_ai.quota").get_config()
     if quota_cfg.enabled and quota_cfg.keymap and quota_cfg.keymap ~= "" then
