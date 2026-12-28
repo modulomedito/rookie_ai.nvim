@@ -71,7 +71,7 @@ Built-in providers:
   - When `ANTHROPIC_BASE_URL` points to `deepseek.com` (from env or `~/.claude/settings.json`), queries DeepSeek `/user/balance`.
   - When using Anthropic directly (or unset `ANTHROPIC_BASE_URL`), queries Anthropic OAuth usage using `CLAUDE_CODE_OAUTH_TOKEN`, `~/.claude/.credentials.json`, or macOS Keychain.
   - Other custom `ANTHROPIC_BASE_URL` values show manual guidance unless overridden via `quota.providers.claude`.
-- `codebuddy`: no public CLI quota API is available; displays the detected local model with quick actions to open the web console (`o`) or send `/cost` (`u`).
+- `codebuddy`: queries remaining credits via `POST <base>/billing/meter/get-user-resource-summary` using `CODEBUDDY_AUTH_TOKEN`, `CODEBUDDY_API_KEY`, or the local auth store (`CodeBuddyExtension/Data/Public/auth/Tencent-Cloud.coding-copilot.info`; override with `CODEBUDDY_AUTH_STORE` / `CODEBUDDY_USAGE_API_BASE` or `quota.providers.codebuddy`). Falls back to manual mode with the detected local model and quick actions (`o` web console, `u` send `/cost`) when no token is found.
 
 Credentials are kept in memory and passed to `curl` via stdin (`-K -`) so tokens do not appear in process command-line arguments.
 
@@ -106,7 +106,7 @@ require("rookie_ai").setup({
         statusline = "all", -- "all" | true (persistent), "active" (current slot only), or false
         statusline_auto_fetch = true,
         statusline_show_loading = true,
-        statusline_labels = {}, -- override defaults: agy="AG", opencode="OC", codebuddy="CB", claude="DS"/"CL"
+        statusline_labels = {}, -- override defaults: agy="AG", opencode="OC", codebuddy="WB", claude="DS"/"CL"
         refresh_interval = 300, -- seconds for background refresh (0 or false to disable repeat)
         cache_ttl = 300,
         error_ttl = 30,
@@ -147,13 +147,13 @@ require("rookie_ai").setup({
 ```lua
 -- Persistent statusline component (automatically escapes `%` as `%%` for 'statusline'):
 require("rookie_ai").statusline()
--- No active terminal: " RKAI [AG|5H58%%|W65%%] [OC|5H95%%|W84%%] [DS|¥146.30]" (or " RKAI [...]" while loading)
--- Active terminal #1: " RKAI-1 (AG|5H58%%|W65%%) [OC|5H95%%|W84%%] [DS|¥146.30]"
--- Active terminal #3: " RKAI-3 (CB) [AG|5H58%%|W65%%] [OC|5H95%%|W84%%] [DS|¥146.30]"
--- Active terminal #4 (DeepSeek): " RKAI-4 (DS|¥146.30) [AG|5H58%%|W65%%] [OC|5H95%%|W84%%]"
--- Active terminal #4 (Anthropic OAuth): " RKAI-4 (CL|5H88%%|W55%%) [AG|5H58%%|W65%%] [OC|5H95%%|W84%%]"
+-- No active terminal: " RKAI [AG|5H58%%|W65%%] [OC|5H95%%|W84%%] [WB|961] [DS|¥146.30]" (or " RKAI [...]" while loading)
+-- Active terminal #1: " RKAI-1 (AG|5H58%%|W65%%) [OC|5H95%%|W84%%] [WB|961] [DS|¥146.30]"
+-- Active terminal #3: " RKAI-3 (WB|961) [AG|5H58%%|W65%%] [OC|5H95%%|W84%%] [DS|¥146.30]"
+-- Active terminal #4 (DeepSeek): " RKAI-4 (DS|¥146.30) [AG|5H58%%|W65%%] [OC|5H95%%|W84%%] [WB|961]"
+-- Active terminal #4 (Anthropic OAuth): " RKAI-4 (CL|5H88%%|W55%%) [AG|5H58%%|W65%%] [OC|5H95%%|W84%%] [WB|961]"
 
 -- Standalone quota-only component:
-require("rookie_ai").quota_statusline() -- e.g. "[AG|5H58%%|W65%%] [OC|5H95%%|W84%%] [DS|¥146.30]"
+require("rookie_ai").quota_statusline() -- e.g. "[AG|5H58%%|W65%%] [OC|5H95%%|W84%%] [WB|961] [DS|¥146.30]"
 require("rookie_ai").quota_statusline({ escape = false }) -- raw text without `%%` escaping
 ```

@@ -22,7 +22,7 @@ local HTTP_STATUS_MARKER = "__ROOKIE_HTTP_STATUS__:"
 local default_short_labels = {
     agy = "AG",
     opencode = "OC",
-    codebuddy = "CB",
+    codebuddy = "WB",
 }
 local claude_detected_short_label = "CL"
 
@@ -356,7 +356,7 @@ local function run_cmd(cmd, opts, cb)
     end
 end
 
-local function http_get(url, headers, opts, cb)
+local function http_request(method, url, headers, opts, cb)
     opts = opts or {}
     local curl_bin = (is_windows() and vim.fn.executable("curl.exe") == 1) and "curl.exe" or "curl"
     if vim.fn.executable(curl_bin) == 0 then
@@ -380,12 +380,18 @@ local function http_get(url, headers, opts, cb)
         "-sS",
         "-m",
         tostring(timeout_sec),
-        "-w",
-        "\n" .. HTTP_STATUS_MARKER .. "%{http_code}",
-        "-K",
-        "-",
-        url,
     }
+    if method == "POST" then
+        table.insert(argv, "-X")
+        table.insert(argv, "POST")
+        table.insert(argv, "-d")
+        table.insert(argv, opts.body or "{}")
+    end
+    table.insert(argv, "-w")
+    table.insert(argv, "\n" .. HTTP_STATUS_MARKER .. "%{http_code}")
+    table.insert(argv, "-K")
+    table.insert(argv, "-")
+    table.insert(argv, url)
 
     run_cmd(argv, {
         stdin = table.concat(cfg_lines, "\n") .. "\n",
@@ -415,6 +421,41 @@ local function http_get(url, headers, opts, cb)
             error = http_ok and nil or ("HTTP " .. tostring(status_code or "error")),
         })
     end)
+end
+
+local function http_get(url, headers, opts, cb)
+    return http_request("GET", url, headers, opts, cb)
+end
+
+local function http_post(url, headers, body, opts, cb)
+    local req_opts = vim.tbl_extend("force", opts or {}, { body = body or "{}" })
+    return http_request("POST", url, headers, req_opts, cb)
+end
+
+local function format_credits(n)
+    if type(n) ~= "number" or n ~= n then
+        return "0"
+    end
+    local s = string.format("%.2f", n)
+    s = s:gsub("0+$", ""):gsub("%.$", "")
+    if s == "" or s == "-0" then
+        return "0"
+    end
+    return s
+end
+
+local function format_compact_credits(n)
+    if type(n) ~= "number" or n ~= n or n <= 0 then
+        return "0"
+    end
+    if n >= 10 then
+        return tostring(math.floor(n + 0.5))
+    end
+    local s = string.format("%.1f", n):gsub("%.0$", "")
+    if s == "" or s == "-0" then
+        return "0"
+    end
+    return s
 end
 
 local function agy_bucket_rank(bucket)
@@ -1160,6 +1201,186 @@ local function fetch_claude(done)
     }))
 end
 
+local function read_codebuddy_auth(cfg)
+    local store_path = non_empty(cfg.auth_store)
+        or non_empty(vim.env.CODEBUDDY_AUTH_STORE)
+        or non_empty(vim.env.CODEBUDDY_AUTH_FILE_PATH)
+    if store_path then
+        store_path = vim.fs.normalize(store_path)
+        if vim.fn.isdirectory(store_path) == 1 then
+            store_path = vim.fs.normalize(store_path .. "/Tencent-Cloud.coding-copilot.info")
+        end
+    elseif is_windows() then
+        local local_app = non_empty(vim.env.LOCALAPPDATA) or (home_dir() .. "/AppData/Local")
+        store_path = vim.fs.normalize(
+            local_app .. "/CodeBuddyExtension/Data/Public/auth/Tencent-Cloud.coding-copilot.info"
+        )
+    elseif vim.fn.has("mac") == 1 then
+        store_path = vim.fs.normalize(
+            home_dir()
+                .. "/Library/Application Support/CodeBuddyExtension/Data/Public/auth/Tencent-Cloud.coding-copilot.info"
+        )
+    else
+        local data_home = non_empty(vim.env.XDG_DATA_HOME) or (home_dir() .. "/.local/share")
+        store_path = vim.fs.normalize(
+            data_home .. "/CodeBuddyExtension/Data/Public/auth/Tencent-Cloud.coding-copilot.info"
+        )
+    end
+
+    local store_token = nil
+    local domain = nil
+    local decoded = read_json_file(store_path)
+    if decoded and type(decoded.auth) == "table" then
+        if type(decoded.auth.accessToken) == "string" then
+            store_token = non_empty(decoded.auth.accessToken)
+        end
+        if type(decoded.auth.domain) == "string" then
+            domain = non_empty(decoded.auth.domain)
+        end
+    end
+
+    local token = resolve_secret_value(cfg.access_token)
+        or resolve_secret_value(cfg.api_key)
+        or non_empty(vim.env.CODEBUDDY_AUTH_TOKEN)
+        or non_empty(vim.env.CODEBUDDY_API_KEY)
+        or store_token
+
+    return { token = token, domain = domain }
+end
+
+local codebuddy_kind_names = {
+    plan_base = "Plan Base",
+    plan_bonus = "Plan Bonus",
+    addon = "Add-on",
+    benefit = "Bonus",
+    model_exclusive = "Model Exclusive",
+}
+
+--- Parse CodeBuddy `/billing/meter/get-user-resource-summary` JSON body into normalized quota result.
+---@param body string
+---@param model string|nil
+---@param dashboard_url string|nil
+---@return table
+function M._parse_codebuddy_summary(body, model, dashboard_url)
+    local cfg = provider_config("codebuddy")
+    local url = non_empty(dashboard_url)
+        or cfg.dashboard_url
+        or "https://copilot.tencent.com/profile/"
+    local terminal_cmd = cfg.terminal_cmd or "/cost"
+
+    local ok, decoded = pcall(vim.json.decode, strip_bom(body))
+    if not ok or type(decoded) ~= "table" then
+        return base_result("codebuddy", {
+            source = "CodeBuddy",
+            status = "error",
+            message = "Failed to parse CodeBuddy credits JSON",
+            dashboard_url = url,
+            terminal_cmd = terminal_cmd,
+        })
+    end
+
+    if decoded.code ~= nil and decoded.code ~= 0 then
+        return base_result("codebuddy", {
+            source = "CodeBuddy",
+            status = "error",
+            message = non_empty(decoded.msg) or ("CodeBuddy API error " .. tostring(decoded.code)),
+            dashboard_url = url,
+            terminal_cmd = terminal_cmd,
+        })
+    end
+
+    local data = decoded.data
+    if type(data) ~= "table" then
+        return base_result("codebuddy", {
+            source = "CodeBuddy",
+            status = "error",
+            message = "Missing data field in CodeBuddy credits response",
+            dashboard_url = url,
+            terminal_cmd = terminal_cmd,
+        })
+    end
+
+    local total_credits = tonumber(data.TotalCredits)
+    if total_credits == nil and type(data.CreditGroups) == "table" then
+        local sum = 0
+        local found = false
+        for _, g in ipairs(data.CreditGroups) do
+            if type(g) == "table" and g.CycleRemainCapacity ~= nil then
+                sum = sum + (tonumber(g.CycleRemainCapacity) or 0)
+                found = true
+            end
+        end
+        if found then
+            total_credits = sum
+        end
+    end
+    if total_credits == nil then
+        return base_result("codebuddy", {
+            source = "CodeBuddy",
+            status = "error",
+            message = "No credit total found in CodeBuddy response",
+            dashboard_url = url,
+            terminal_cmd = terminal_cmd,
+        })
+    end
+
+    local plan_name = non_empty(data.SubscriptionPackageName)
+    local source = plan_name and ("CodeBuddy · " .. plan_name) or "CodeBuddy"
+    local items = {
+        {
+            label = "Total Credits",
+            value_text = format_credits(total_credits),
+            status = total_credits > 0 and "ok" or "warn",
+        },
+    }
+
+    if type(data.CreditGroups) == "table" then
+        for _, g in ipairs(data.CreditGroups) do
+            if type(g) == "table" then
+                local total = tonumber(g.CycleTotalCapacity) or 0
+                local remain = tonumber(g.CycleRemainCapacity) or 0
+                if total > 0 or remain > 0 then
+                    local label = non_empty(g.Name)
+                        or codebuddy_kind_names[g.Kind]
+                        or non_empty(g.Kind)
+                        or "Credits"
+                    if total > 0 then
+                        table.insert(items, {
+                            label = label,
+                            remaining_pct = clamp_pct((remain / total) * 100),
+                            value_text = format_credits(remain) .. " / " .. format_credits(total),
+                        })
+                    else
+                        table.insert(items, {
+                            label = label,
+                            value_text = format_credits(remain),
+                            status = "ok",
+                        })
+                    end
+                end
+            end
+        end
+    end
+
+    if non_empty(model) then
+        table.insert(items, {
+            label = "Active Model",
+            value_text = model,
+            status = "info",
+        })
+    end
+
+    return base_result("codebuddy", {
+        source = source,
+        status = "ok",
+        summary = format_credits(total_credits) .. " cr",
+        statusline_summary = format_compact_credits(total_credits),
+        items = items,
+        dashboard_url = url,
+        terminal_cmd = terminal_cmd,
+    })
+end
+
 local function fetch_codebuddy(done)
     local cfg = provider_config("codebuddy")
     local cb_dir = home_dir() .. "/.codebuddy"
@@ -1172,29 +1393,84 @@ local function fetch_codebuddy(done)
         end
     end
 
-    local items = {}
-    if model then
+    local auth = read_codebuddy_auth(cfg)
+    local raw_base = non_empty(cfg.api_base)
+        or non_empty(vim.env.CODEBUDDY_USAGE_API_BASE)
+        or auth.domain
+        or "https://www.codebuddy.cn"
+    if not raw_base:match("^https?://") then
+        raw_base = "https://" .. raw_base
+    end
+    local base_url = raw_base:gsub("/+$", "")
+    local base_lower = base_url:lower()
+    local default_dashboard = (
+        base_lower:find("codebuddy.ai", 1, true) or base_lower:find("workbuddy.ai", 1, true)
+    )
+            and "https://www.codebuddy.ai/profile"
+        or "https://copilot.tencent.com/profile/"
+    local dashboard_url = non_empty(cfg.dashboard_url) or default_dashboard
+    local terminal_cmd = cfg.terminal_cmd or "/cost"
+
+    if not auth.token then
+        local items = {}
+        if model then
+            table.insert(items, {
+                label = "Active Model",
+                value_text = model,
+                status = "info",
+            })
+        end
         table.insert(items, {
-            label = "Active Model",
-            value_text = model,
+            label = "Quota",
+            value_text = "Not logged in / no local auth token",
+            detail = "[o] web console  [u] send /cost",
             status = "info",
         })
-    end
-    table.insert(items, {
-        label = "Quota",
-        value_text = "No public CLI API",
-        detail = "[o] web console  [u] send /cost",
-        status = "info",
-    })
 
-    done(base_result("codebuddy", {
-        source = "CodeBuddy",
-        status = "manual",
-        summary = nil,
-        items = items,
-        dashboard_url = cfg.dashboard_url or "https://copilot.tencent.com/profile/",
-        terminal_cmd = cfg.terminal_cmd or "/cost",
-    }))
+        done(base_result("codebuddy", {
+            source = "CodeBuddy",
+            status = "manual",
+            summary = nil,
+            items = items,
+            dashboard_url = dashboard_url,
+            terminal_cmd = terminal_cmd,
+        }))
+        return
+    end
+
+    local endpoint = non_empty(cfg.endpoint)
+        or (base_url .. "/billing/meter/get-user-resource-summary")
+    http_post(
+        endpoint,
+        {
+            Authorization = "Bearer " .. auth.token,
+            ["Content-Type"] = "application/json",
+            Accept = "application/json",
+        },
+        "{}",
+        {},
+        function(resp)
+            if not resp.ok then
+                local msg
+                if resp.status_code == 401 or resp.status_code == 403 then
+                    msg = "CodeBuddy token expired or unauthorized (HTTP "
+                        .. tostring(resp.status_code)
+                        .. "); re-login via codebuddy"
+                else
+                    msg = resp.error or "Failed to fetch CodeBuddy credits"
+                end
+                done(base_result("codebuddy", {
+                    source = "CodeBuddy",
+                    status = "error",
+                    message = msg,
+                    dashboard_url = dashboard_url,
+                    terminal_cmd = terminal_cmd,
+                }))
+                return
+            end
+            done(M._parse_codebuddy_summary(resp.body, model, dashboard_url))
+        end
+    )
 end
 
 local function fetch_dsh_deepseek(token, done)
@@ -1248,6 +1524,7 @@ local function build_ctx(provider_id)
         timeout_ms = config.timeout_ms,
         run_cmd = run_cmd,
         http_get = http_get,
+        http_post = http_post,
         parse_iso8601_utc = M.parse_iso8601_utc,
         format_reset_time = M.format_reset_time,
         format_compact_number = M.format_compact_number,
@@ -1396,7 +1673,12 @@ local function can_auto_fetch(provider_id)
     if type(cfg.fetch) == "function" or cfg.cmd ~= nil then
         return true
     end
-    if provider_id == "agy" or provider_id == "opencode" or provider_id == "claude" then
+    if
+        provider_id == "agy"
+        or provider_id == "opencode"
+        or provider_id == "claude"
+        or provider_id == "codebuddy"
+    then
         return true
     end
     if provider_id == "dsh" then
@@ -1749,7 +2031,10 @@ function M.format_quota_statusline(opts)
                 config.statusline_show_loading
                 and ((cached and cached.status == "loading") or in_flight[entry.provider])
             then
-                table.insert(parts, string.format("[%s|..]", M.get_statusline_label(entry.provider)))
+                table.insert(
+                    parts,
+                    string.format("[%s|..]", M.get_statusline_label(entry.provider))
+                )
                 any_loading = true
             end
         end
